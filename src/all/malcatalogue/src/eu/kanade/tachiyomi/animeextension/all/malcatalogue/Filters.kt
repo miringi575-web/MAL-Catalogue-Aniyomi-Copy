@@ -63,12 +63,12 @@ internal class SortFilter : AnimeFilter.Select<String>(
 
 internal data class StudioEntry(val id: Int, val name: String)
 
-internal class StudioFilter(studios: List<StudioEntry> = emptyList()) : AnimeFilter.Select<String>(
+internal class StudioFilter(private val studios: List<StudioEntry> = emptyList()) : AnimeFilter.Select<String>(
     "Studios",
     (listOf("Any studio") + studios.map { it.name }).toTypedArray(),
     0,
 ) {
-    fun selectedStudioId(studios: List<StudioEntry>): Int? =
+    fun selectedStudioId(): Int? =
         if (state <= 0) null else studios.getOrNull(state - 1)?.id
 }
 
