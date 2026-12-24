@@ -59,6 +59,8 @@ abstract class MALCatalogue : AniSource(), ConfigurableAnimeSource {
         if (page < 1) return AnimesPage(emptyList(), false)
 
         val filterList = filters.filterOrDefault()
+        val studioName = filterList.filterIsInstance<StudioFilter>().firstOrNull()?.state?.trim().orEmpty()
+        val studioId = if (studioName.isNotBlank()) fetchStudioId(studioName) else null
         val url = animeListUrl(page).apply {
             if (query.isNotBlank()) addQueryParameter("q", query.trim())
 
@@ -69,6 +71,8 @@ abstract class MALCatalogue : AniSource(), ConfigurableAnimeSource {
             types?.excluded()?.takeIf { it.isNotEmpty() }?.let {
                 addQueryParameter("type_exclude", it.joinToString(","))
             }
+
+            studioId?.let { addQueryParameter("producers", it.toString()) }
 
             val groups = filterList.filterIsInstance<TagGroup>()
             val includedIds = groups.flatMap { it.includedIds() }.distinct()
@@ -131,6 +135,7 @@ abstract class MALCatalogue : AniSource(), ConfigurableAnimeSource {
         MaxYearFilter(),
         SeasonFilter(),
         SortFilter(),
+        StudioFilter(),
     )
 
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
@@ -199,10 +204,62 @@ abstract class MALCatalogue : AniSource(), ConfigurableAnimeSource {
 
         val data = runCatching { JSONObject(body).optJSONObject("data") }.getOrNull()
             ?: return anime
-        return parseAnime(data) ?: anime
+        val staffResponse = client.get("$API_BASE/anime/$id/staff")
+        val staffBody = staffResponse.body?.string().orEmpty()
+        val originalCreators = if (staffResponse.isSuccessful && staffBody.isNotBlank()) {
+            parseOriginalCreators(staffBody)
+        } else {
+            emptyList()
+        }
+        return parseAnime(data, originalCreators) ?: anime
     }
 
-    private fun parseAnime(data: JSONObject): SAnime? {
+    private suspend fun fetchStudioId(name: String): Int? {
+        val url = HttpUrl.Builder()
+            .scheme("https")
+            .host("api.tenrai.org")
+            .addPathSegments("v1/producers")
+            .addQueryParameter("q", name)
+            .addQueryParameter("role", "studio")
+            .addQueryParameter("limit", "100")
+            .apply {
+                if (!preferences.getBoolean(PREF_SHOW_ADULT, false)) {
+                    addQueryParameter("sfw", "true")
+                }
+            }
+            .build()
+        val response = client.get(url.toString())
+        val body = response.body?.string().orEmpty()
+        if (!response.isSuccessful || body.isBlank()) return null
+        val data = runCatching { JSONObject(body).optJSONArray("data") }.getOrNull() ?: return null
+        for (index in 0 until data.length()) {
+            val item = data.optJSONObject(index) ?: continue
+            val studioName = item.optNullableString("name") ?: continue
+            if (studioName.equals(name, ignoreCase = true)) {
+                return item.optInt("mal_id").takeIf { it > 0 }
+            }
+        }
+        return null
+    }
+
+    private fun parseOriginalCreators(body: String): List<String> {
+        val data = runCatching { JSONObject(body).optJSONArray("data") }.getOrNull()
+            ?: return emptyList()
+        val names = mutableListOf<String>()
+        for (index in 0 until data.length()) {
+            val item = data.optJSONObject(index) ?: continue
+            val positions = item.optJSONArray("positions") ?: continue
+            val isOriginalCreator = (0 until positions.length()).any {
+                positions.optString(it).equals("Original Creator", ignoreCase = true)
+            }
+            if (!isOriginalCreator) continue
+            val name = item.optJSONObject("person")?.optNullableString("name")
+            if (!name.isNullOrBlank()) names += name
+        }
+        return names.distinct()
+    }
+
+    private fun parseAnime(data: JSONObject, originalCreators: List<String> = emptyList()): SAnime? {
         val id = data.optInt("mal_id", 0)
         if (id <= 0) return null
 
@@ -267,6 +324,7 @@ abstract class MALCatalogue : AniSource(), ConfigurableAnimeSource {
         details += "Release date: $aired"
         details += "Status: $status"
         if (season != null || year != null) details += "Season: ${listOfNotNull(season, year).joinToString(" ")}"
+        if (originalCreators.isNotEmpty()) details += "Original Creator: ${originalCreators.joinToString(", ")}"
         if (studios.isNotEmpty()) details += "Studios: ${studios.joinToString(", ")}"
         if (producers.isNotEmpty()) details += "Producers: ${producers.joinToString(", ")}"
         if (licensors.isNotEmpty()) details += "Licensors: ${licensors.joinToString(", ")}"
