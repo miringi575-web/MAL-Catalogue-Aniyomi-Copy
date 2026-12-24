@@ -18,6 +18,7 @@ import keiyoushi.utils.addListPreference
 import keiyoushi.utils.addSwitchPreference
 import keiyoushi.utils.getPreferencesLazy
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -143,8 +144,8 @@ abstract class MALCatalogue : AniSource(), ConfigurableAnimeSource {
             key = PREF_TITLE_LANGUAGE,
             title = "Main title language",
             summary = "%s",
-            entries = TITLE_LANGUAGE_ENTRIES,
-            entryValues = TITLE_LANGUAGE_VALUES,
+            entries = TITLE_LANGUAGE_ENTRIES.toList(),
+            entryValues = TITLE_LANGUAGE_VALUES.toList(),
             default = TITLE_LANGUAGE_DEFAULT,
         )
     }
@@ -186,7 +187,7 @@ abstract class MALCatalogue : AniSource(), ConfigurableAnimeSource {
     private suspend fun fetchAnimeDetails(anime: SAnime): SAnime {
         val id = ANIME_ID.find(anime.url)?.groupValues?.get(1) ?: return anime
         val url = "$API_BASE/anime/$id/full"
-        val request = HttpUrl.parse(url)?.newBuilder()?.apply {
+        val request = url.toHttpUrlOrNull()?.newBuilder()?.apply {
             if (!preferences.getBoolean(PREF_SHOW_ADULT, false)) {
                 addQueryParameter("sfw", "true")
             }
