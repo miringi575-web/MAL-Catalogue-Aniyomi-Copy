@@ -1,43 +1,51 @@
 package eu.kanade.tachiyomi.animeextension.all.malcatalogue
 
-import keiyoushi.annotation.Source
-import keiyoushi.network.get
-import keiyoushi.source.AniSource
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
 import eu.kanade.tachiyomi.animesource.model.Hoster
 import eu.kanade.tachiyomi.animesource.model.SAnime
-import keiyoushi.source.model.SAnimeUpdate
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
+import keiyoushi.annotation.Source
+import keiyoushi.network.get
+import keiyoushi.source.AniSource
+import keiyoushi.source.model.SAnimeUpdate
 import okhttp3.HttpUrl
-import org.jsoup.Jsoup
-import org.jsoup.nodes.Document
-import org.jsoup.nodes.Element
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Metadata-only MyAnimeList catalogue for Aniyomi.
  * It deliberately returns no episodes or playable videos.
+ *
+ * Catalogue data is provided by Tenrai, an unofficial read-only API mirror
+ * of MyAnimeList's public catalogue.
  */
 @Source
 abstract class MALCatalogue : AniSource() {
-    override val supportsLatest: Boolean = false
+    override val supportsLatest: Boolean = true
+
     override suspend fun getPopularAnime(page: Int): AnimesPage {
         if (page < 1) return AnimesPage(emptyList(), false)
-        val offset = (page - 1) * PAGE_SIZE
-        val url = HttpUrl.Builder()
-            .scheme("https")
-            .host("myanimelist.net")
-            .addPathSegment("topanime.php")
-            .addQueryParameter("limit", offset.toString())
+
+        val url = animeListUrl(page)
+            .addQueryParameter("order_by", "popularity")
+            .addQueryParameter("sort", "asc")
             .build()
-        return parseList(fetchDocument(url.toString()), page)
+
+        return fetchAnimePage(url)
     }
 
-    override suspend fun getLatestUpdates(page: Int): AnimesPage =
-        // MAL does not expose a useful “latest catalogue additions” page here.
-        // Returning the top catalogue is more honest than inventing an updates feed.
-        getPopularAnime(page)
+    override suspend fun getLatestUpdates(page: Int): AnimesPage {
+        if (page < 1) return AnimesPage(emptyList(), false)
+
+        val url = animeListUrl(page)
+            .addQueryParameter("order_by", "added")
+            .addQueryParameter("sort", "desc")
+            .build()
+
+        return fetchAnimePage(url)
+    }
 
     override suspend fun getSearchAnime(
         page: Int,
@@ -45,15 +53,12 @@ abstract class MALCatalogue : AniSource() {
         filters: AnimeFilterList,
     ): AnimesPage {
         if (page < 1 || query.isBlank()) return AnimesPage(emptyList(), false)
-        val url = HttpUrl.Builder()
-            .scheme("https")
-            .host("myanimelist.net")
-            .addPathSegment("anime.php")
+
+        val url = animeListUrl(page)
             .addQueryParameter("q", query.trim())
-            .addQueryParameter("cat", "anime")
-            .addQueryParameter("show", ((page - 1) * PAGE_SIZE).toString())
             .build()
-        return parseList(fetchDocument(url.toString()), page)
+
+        return fetchAnimePage(url)
     }
 
     override suspend fun fetchAnimeUpdate(
@@ -63,66 +68,120 @@ abstract class MALCatalogue : AniSource() {
         fetchEpisodes: Boolean,
     ): SAnimeUpdate {
         val updated = if (fetchDetails) fetchAnimeDetails(anime) else anime
-        // This catalogue intentionally has no episode list or video hosting.
-        return SAnimeUpdate(anime = updated, episodes = if (fetchEpisodes) emptyList() else episodes)
+        return SAnimeUpdate(
+            anime = updated,
+            episodes = if (fetchEpisodes) emptyList() else episodes,
+        )
     }
 
     override suspend fun fetchHosterList(episode: SEpisode): List<Hoster> = emptyList()
 
     override suspend fun fetchVideoList(hoster: Hoster): List<Video> = emptyList()
 
+    private fun animeListUrl(page: Int): HttpUrl.Builder =
+        HttpUrl.Builder()
+            .scheme("https")
+            .host("api.tenrai.org")
+            .addPathSegment("v1")
+            .addPathSegment("anime")
+            .addQueryParameter("page", page.toString())
+            .addQueryParameter("limit", PAGE_SIZE.toString())
+
+    private suspend fun fetchAnimePage(url: HttpUrl): AnimesPage {
+        val response = client.get(url.toString())
+        val body = response.body?.string().orEmpty()
+        if (!response.isSuccessful || body.isBlank()) {
+            return AnimesPage(emptyList(), false)
+        }
+
+        val root = runCatching { JSONObject(body) }.getOrNull()
+            ?: return AnimesPage(emptyList(), false)
+        val data = root.optJSONArray("data") ?: JSONArray()
+        val animeList = mutableListOf<SAnime>()
+
+        for (index in 0 until data.length()) {
+            val item = data.optJSONObject(index) ?: continue
+            parseAnime(item)?.let(animeList::add)
+        }
+
+        val hasNextPage = root.optJSONObject("pagination")
+            ?.optBoolean("has_next_page", false) ?: false
+
+        return AnimesPage(animeList, hasNextPage)
+    }
+
     private suspend fun fetchAnimeDetails(anime: SAnime): SAnime {
-        val document = fetchDocument("$MAL_BASE${anime.url}")
-        val title = document.selectFirst("h1.title-name strong")?.text()?.trim()
-            ?: document.selectFirst("h1.title-name")?.text()?.trim()
-            ?: anime.title
-        val synopsis = document.selectFirst("p[itemprop=description]")?.text()?.trim()
-            ?: document.selectFirst("span[itemprop=description]")?.text()?.trim()
-            ?: document.selectFirst(".js-scrollfix-bottom-rel")?.text()?.trim()
-            ?: anime.description.orEmpty()
-        val genres = document.select("span[itemprop=genre]").map { it.text().trim() }
-            .filter { it.isNotBlank() }
-        return anime.apply {
+        val id = ANIME_ID.find(anime.url)?.groupValues?.get(1) ?: return anime
+        val url = "$API_BASE/anime/$id"
+        val response = client.get(url)
+        val body = response.body?.string().orEmpty()
+        if (!response.isSuccessful || body.isBlank()) return anime
+
+        val data = runCatching {
+            JSONObject(body).optJSONObject("data")
+        }.getOrNull() ?: return anime
+
+        return parseAnime(data) ?: anime
+    }
+
+    private fun parseAnime(data: JSONObject): SAnime? {
+        val id = data.optInt("mal_id", 0)
+        if (id <= 0) return null
+
+        val defaultTitle = data.optNullableString("title").orEmpty()
+        val englishTitle = data.optNullableString("title_english")
+        val title = englishTitle?.takeIf { it.isNotBlank() } ?: defaultTitle
+        if (title.isBlank()) return null
+
+        val images = data.optJSONObject("images")
+        val image = images?.optJSONObject("webp") ?: images?.optJSONObject("jpg")
+        val cover = image?.optNullableString("large_image_url")
+            ?: image?.optNullableString("image_url")
+            ?: image?.optNullableString("small_image_url")
+            .orEmpty()
+
+        val synopsis = data.optNullableString("synopsis").orEmpty()
+        val type = data.optNullableString("type") ?: "Unknown"
+        val episodes = if (data.isNull("episodes")) "Unknown" else data.optInt("episodes").toString()
+        val aired = data.optJSONObject("aired")?.optNullableString("string") ?: "Unknown"
+        val status = data.optNullableString("status").orEmpty()
+        val genres = data.optJSONArray("genres").toGenreNames()
+
+        val details = mutableListOf<String>()
+        details += "Type: $type"
+        details += "Episodes: $episodes"
+        details += "Release date: $aired"
+        if (status.isNotBlank()) details += "Status: $status"
+        if (synopsis.isNotBlank()) details += synopsis
+
+        return SAnime.create().apply {
+            url = "/anime/$id"
             this.title = title
-            description = synopsis
-            genre = genres.joinToString(", ").ifBlank { anime.genre.orEmpty() }
+            thumbnail_url = cover
+            description = details.joinToString("\n\n")
+            genre = genres
             initialized = true
         }
     }
 
-    private suspend fun fetchDocument(url: String): Document {
-        val response = client.get(url)
-        return Jsoup.parse(response.body.string(), MAL_BASE)
+    private fun JSONArray?.toGenreNames(): String {
+        if (this == null) return ""
+        val names = mutableListOf<String>()
+        for (index in 0 until length()) {
+            val name = optJSONObject(index)?.optNullableString("name")
+            if (!name.isNullOrBlank()) names += name
+        }
+        return names.joinToString(", ")
     }
 
-    private fun parseList(document: Document, page: Int): AnimesPage {
-        val entries = linkedMapOf<String, SAnime>()
-        val rows = document.select("tr.ranking-list, tr")
-        for (row in rows) {
-            val titleLink = row.selectFirst("a.hoverinfo_trigger[href*=/anime/], a[href*=/anime/]") ?: continue
-            val href = titleLink.attr("href")
-            val id = ANIME_ID.find(href)?.groupValues?.get(1) ?: continue
-            val title = titleLink.text().trim().ifBlank { continue }
-            val image = row.selectFirst("img")
-            val cover = image?.let {
-                it.attr("data-src").ifBlank { it.attr("data-srcset").substringBefore(" ") }
-                    .ifBlank { it.attr("src") }
-            }.orEmpty()
-            val anime = SAnime.create().apply {
-                url = "/anime/$id"
-                this.title = title
-                thumbnail_url = cover
-                initialized = false
-            }
-            entries.putIfAbsent(id, anime)
-        }
-        val list = entries.values.toList()
-        return AnimesPage(list, list.size >= PAGE_SIZE || document.selectFirst(".pagination a.next, a.next") != null)
+    private fun JSONObject.optNullableString(key: String): String? {
+        if (isNull(key)) return null
+        return optString(key).takeIf { it.isNotBlank() && it != "null" }
     }
 
     private companion object {
-        const val MAL_BASE = "https://myanimelist.net"
-        const val PAGE_SIZE = 50
+        const val API_BASE = "https://api.tenrai.org/v1"
+        const val PAGE_SIZE = 25
         val ANIME_ID = Regex("/anime/(\\d+)")
     }
 }
