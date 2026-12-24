@@ -35,12 +35,30 @@ internal class SeasonFilter : AnimeFilter.Select<String>(
     fun value(): String? = arrayOf(null, "winter", "spring", "summer", "fall").getOrNull(state)
 }
 
-internal class SortFilter : AnimeFilter.Sort(
+internal class SortFilter : AnimeFilter.Select<String>(
     "Sort by",
-    arrayOf("Popularity", "Highest Rated", "Alphabetical", "Release Date"),
-    Selection(0, false),
+    arrayOf(
+        "Popularity",
+        "Highest Rated",
+        "Lowest Rated",
+        "A-Z",
+        "Z-A",
+        "Release Date: Newest",
+        "Release Date: Oldest",
+    ),
+    0,
 ) {
-    fun orderBy(): String? = arrayOf("popularity", "score", "title", "start_date").getOrNull(state?.index ?: 0)
+    fun orderBy(): String = when (state) {
+        0 -> "popularity"
+        1, 2 -> "score"
+        3, 4 -> "title"
+        else -> "start_date"
+    }
+
+    fun direction(): String = when (state) {
+        0, 2, 4, 6 -> "asc"
+        else -> "desc"
+    }
 }
 
 internal class YearFilter : AnimeFilter.Text("Year (e.g. 2024)")
