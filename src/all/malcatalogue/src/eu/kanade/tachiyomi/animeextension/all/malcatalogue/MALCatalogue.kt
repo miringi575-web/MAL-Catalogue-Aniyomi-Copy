@@ -21,6 +21,7 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.coroutines.delay
 
 /**
  * Metadata-only MyAnimeList catalogue for Aniyomi.
@@ -35,6 +36,7 @@ abstract class MALCatalogue : AniSource(), ConfigurableAnimeSource {
 
     override suspend fun getPopularAnime(page: Int): AnimesPage {
         if (page < 1) return AnimesPage(emptyList(), false)
+        if (page == 1) refreshStudiosIfNeeded()
         val url = animeListUrl(page)
             .addQueryParameter("order_by", "popularity")
             .addQueryParameter("sort", "asc")
@@ -44,6 +46,7 @@ abstract class MALCatalogue : AniSource(), ConfigurableAnimeSource {
 
     override suspend fun getLatestUpdates(page: Int): AnimesPage {
         if (page < 1) return AnimesPage(emptyList(), false)
+        if (page == 1) refreshStudiosIfNeeded()
         val url = animeListUrl(page)
             .addQueryParameter("order_by", "added")
             .addQueryParameter("sort", "desc")
@@ -59,8 +62,9 @@ abstract class MALCatalogue : AniSource(), ConfigurableAnimeSource {
         if (page < 1) return AnimesPage(emptyList(), false)
 
         val filterList = filters.filterOrDefault()
-        val studioName = filterList.filterIsInstance<StudioFilter>().firstOrNull()?.state?.trim().orEmpty()
-        val studioId = if (studioName.isNotBlank()) fetchStudioId(studioName) else null
+        val cachedStudios = loadStudios()
+        val studioFilter = filterList.filterIsInstance<StudioFilter>().firstOrNull()
+        val studioId = studioFilter?.selectedStudioId(cachedStudios)
         val url = animeListUrl(page).apply {
             if (query.isNotBlank()) addQueryParameter("q", query.trim())
 
@@ -135,7 +139,7 @@ abstract class MALCatalogue : AniSource(), ConfigurableAnimeSource {
         MaxYearFilter(),
         SeasonFilter(),
         SortFilter(),
-        StudioFilter(),
+        StudioFilter(loadStudios()),
     )
 
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
@@ -214,32 +218,89 @@ abstract class MALCatalogue : AniSource(), ConfigurableAnimeSource {
         return parseAnime(data, originalCreators, initialized = true) ?: anime
     }
 
-    private suspend fun fetchStudioId(name: String): Int? {
-        val url = HttpUrl.Builder()
-            .scheme("https")
-            .host("api.tenrai.org")
-            .addPathSegments("v1/producers")
-            .addQueryParameter("q", name)
-            .addQueryParameter("role", "studio")
-            .addQueryParameter("limit", "100")
-            .apply {
-                if (!preferences.getBoolean(PREF_SHOW_ADULT, false)) {
-                    addQueryParameter("sfw", "true")
+    private suspend fun refreshStudiosIfNeeded() {
+        val lastUpdated = preferences.getLong(PREF_STUDIOS_UPDATED, 0L)
+        val cacheIsFresh = System.currentTimeMillis() - lastUpdated < STUDIO_CACHE_TTL
+        if (cacheIsFresh && loadStudios().isNotEmpty()) return
+
+        val studios = mutableListOf<StudioEntry>()
+        var page = 1
+        var lastPage = 1
+
+        while (page <= lastPage) {
+            val url = HttpUrl.Builder()
+                .scheme("https")
+                .host("api.tenrai.org")
+                .addPathSegments("v1/producers")
+                .addQueryParameter("role", "studio")
+                .addQueryParameter("order_by", "name")
+                .addQueryParameter("sort", "asc")
+                .addQueryParameter("page", page.toString())
+                .addQueryParameter("limit", "100")
+                .apply {
+                    if (!preferences.getBoolean(PREF_SHOW_ADULT, false)) {
+                        addQueryParameter("sfw", "true")
+                    }
+                }
+                .build()
+
+            val response = client.get(url.toString())
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful || body.isBlank()) return
+
+            val root = runCatching { JSONObject(body) }.getOrNull() ?: return
+            val data = root.optJSONArray("data") ?: return
+            for (index in 0 until data.length()) {
+                val item = data.optJSONObject(index) ?: continue
+                val id = item.optInt("mal_id", 0)
+                val name = item.producerDisplayName()
+                if (id > 0 && !name.isNullOrBlank()) {
+                    studios += StudioEntry(id, name)
                 }
             }
-            .build()
-        val response = client.get(url.toString())
-        val body = response.body?.string().orEmpty()
-        if (!response.isSuccessful || body.isBlank()) return null
-        val data = runCatching { JSONObject(body).optJSONArray("data") }.getOrNull() ?: return null
-        for (index in 0 until data.length()) {
-            val item = data.optJSONObject(index) ?: continue
-            val studioName = item.optNullableString("name") ?: continue
-            if (studioName.equals(name, ignoreCase = true)) {
-                return item.optInt("mal_id").takeIf { it > 0 }
+
+            lastPage = root.optJSONObject("pagination")?.optInt("last_visible_page", page) ?: page
+            page++
+            if (page <= lastPage) delay(260)
+        }
+
+        if (studios.isNotEmpty()) {
+            val json = JSONArray()
+            studios.distinctBy { it.id }.forEach { studio ->
+                json.put(JSONObject().put("id", studio.id).put("name", studio.name))
+            }
+            preferences.edit()
+                .putString(PREF_STUDIOS, json.toString())
+                .putLong(PREF_STUDIOS_UPDATED, System.currentTimeMillis())
+                .apply()
+        }
+    }
+
+    private fun loadStudios(): List<StudioEntry> {
+        val json = runCatching {
+            JSONArray(preferences.getString(PREF_STUDIOS, "[]").orEmpty())
+        }.getOrNull() ?: return emptyList()
+        return buildList {
+            for (index in 0 until json.length()) {
+                val item = json.optJSONObject(index) ?: continue
+                val id = item.optInt("id", 0)
+                val name = item.optNullableString("name")
+                if (id > 0 && !name.isNullOrBlank()) add(StudioEntry(id, name))
             }
         }
-        return null
+    }
+
+    private fun JSONObject.producerDisplayName(): String? {
+        val titles = optJSONArray("titles") ?: return null
+        var fallback: String? = null
+        for (index in 0 until titles.length()) {
+            val title = titles.optJSONObject(index) ?: continue
+            val value = title.optNullableString("title") ?: continue
+            val type = title.optNullableString("type").orEmpty()
+            if (type.equals("Default", ignoreCase = true)) return value
+            if (fallback == null || type.equals("English", ignoreCase = true)) fallback = value
+        }
+        return fallback
     }
 
     private fun parseOriginalCreators(body: String): List<String> {
@@ -375,6 +436,9 @@ abstract class MALCatalogue : AniSource(), ConfigurableAnimeSource {
         const val PAGE_SIZE = 25
         const val PREF_SHOW_ADULT = "show_adult_content"
         const val PREF_TITLE_LANGUAGE = "main_title_language"
+        const val PREF_STUDIOS = "mal_studio_catalogue"
+        const val PREF_STUDIOS_UPDATED = "mal_studio_catalogue_updated"
+        const val STUDIO_CACHE_TTL = 6 * 60 * 60 * 1000L
         const val TITLE_LANGUAGE_DEFAULT = "romaji"
         val TITLE_LANGUAGE_ENTRIES = arrayOf("Romaji", "English", "Japanese / Original")
         val TITLE_LANGUAGE_VALUES = arrayOf("romaji", "english", "japanese")
