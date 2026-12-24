@@ -15,13 +15,13 @@ internal class TagGroup(name: String, tags: List<MalTag>) :
 
 internal class TypeFilter : AnimeFilter.Group<TypeOption>(
     "Anime type",
-    TYPES.map(::TypeOption),
+    TYPES.map { TypeOption(it.first, it.second) },
 ) {
     fun included(): List<String> = state.filter { it.isIncluded() }.map { it.value }
     fun excluded(): List<String> = state.filter { it.isExcluded() }.map { it.value }
 }
 
-internal class TypeOption(val value: String) : AnimeFilter.TriState(value)
+internal class TypeOption(label: String, val value: String) : AnimeFilter.TriState(label)
 
 internal class MatchFilter : AnimeFilter.Select<String>(
     "Genre matching",
