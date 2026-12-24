@@ -1,5 +1,9 @@
 package eu.kanade.tachiyomi.animeextension.all.malcatalogue
 
+import android.content.SharedPreferences
+import androidx.preference.PreferenceScreen
+import eu.kanade.tachiyomi.animesource.ConfigurableAnimeSource
+import eu.kanade.tachiyomi.animesource.model.AnimeFilter
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
 import eu.kanade.tachiyomi.animesource.model.Hoster
@@ -10,6 +14,9 @@ import keiyoushi.annotation.Source
 import keiyoushi.network.get
 import keiyoushi.source.AniSource
 import keiyoushi.source.model.SAnimeUpdate
+import keiyoushi.utils.addListPreference
+import keiyoushi.utils.addSwitchPreference
+import keiyoushi.utils.getPreferencesLazy
 import okhttp3.HttpUrl
 import org.json.JSONArray
 import org.json.JSONObject
@@ -17,33 +24,29 @@ import org.json.JSONObject
 /**
  * Metadata-only MyAnimeList catalogue for Aniyomi.
  * It deliberately returns no episodes or playable videos.
- *
- * Catalogue data is provided by Tenrai, an unofficial read-only API mirror
- * of MyAnimeList's public catalogue.
+ * Catalogue data is provided by Tenrai, an unofficial read-only MAL API.
  */
 @Source
-abstract class MALCatalogue : AniSource() {
+abstract class MALCatalogue : AniSource(), ConfigurableAnimeSource {
     override val supportsLatest: Boolean = true
+
+    private val preferences: SharedPreferences by getPreferencesLazy()
 
     override suspend fun getPopularAnime(page: Int): AnimesPage {
         if (page < 1) return AnimesPage(emptyList(), false)
-
         val url = animeListUrl(page)
             .addQueryParameter("order_by", "popularity")
             .addQueryParameter("sort", "asc")
             .build()
-
         return fetchAnimePage(url)
     }
 
     override suspend fun getLatestUpdates(page: Int): AnimesPage {
         if (page < 1) return AnimesPage(emptyList(), false)
-
         val url = animeListUrl(page)
             .addQueryParameter("order_by", "added")
             .addQueryParameter("sort", "desc")
             .build()
-
         return fetchAnimePage(url)
     }
 
@@ -52,11 +55,50 @@ abstract class MALCatalogue : AniSource() {
         query: String,
         filters: AnimeFilterList,
     ): AnimesPage {
-        if (page < 1 || query.isBlank()) return AnimesPage(emptyList(), false)
+        if (page < 1) return AnimesPage(emptyList(), false)
 
-        val url = animeListUrl(page)
-            .addQueryParameter("q", query.trim())
-            .build()
+        val filterList = filters.filterOrDefault()
+        val url = animeListUrl(page).apply {
+            if (query.isNotBlank()) addQueryParameter("q", query.trim())
+
+            val types = filterList.filterIsInstance<TypeFilter>().firstOrNull()
+            types?.included()?.takeIf { it.isNotEmpty() }?.let {
+                addQueryParameter("type", it.joinToString(","))
+            }
+            types?.excluded()?.takeIf { it.isNotEmpty() }?.let {
+                addQueryParameter("type_exclude", it.joinToString(","))
+            }
+
+            val groups = filterList.filterIsInstance<TagGroup>()
+            val includedIds = groups.flatMap { it.includedIds() }.distinct()
+            val excludedIds = groups.flatMap { it.excludedIds() }.distinct()
+            if (includedIds.isNotEmpty()) addQueryParameter("genres", includedIds.joinToString(","))
+            if (excludedIds.isNotEmpty()) addQueryParameter("genres_exclude", excludedIds.joinToString(","))
+
+            filterList.filterIsInstance<YearFilter>().firstOrNull()?.state
+                ?.trim()?.takeIf { it.matches(Regex("\\d{4}")) }?.let {
+                    addQueryParameter("year", it)
+                } ?: run {
+                    filterList.filterIsInstance<MinYearFilter>().firstOrNull()?.state
+                        ?.trim()?.takeIf { it.matches(Regex("\\d{4}")) }?.let {
+                            addQueryParameter("min_year", it)
+                        }
+                    filterList.filterIsInstance<MaxYearFilter>().firstOrNull()?.state
+                        ?.trim()?.takeIf { it.matches(Regex("\\d{4}")) }?.let {
+                            addQueryParameter("max_year", it)
+                        }
+                }
+
+            filterList.filterIsInstance<SeasonFilter>().firstOrNull()?.value()?.let {
+                addQueryParameter("season", it)
+            }
+
+            val sort = filterList.filterIsInstance<SortFilter>().firstOrNull()
+            sort?.orderBy()?.let {
+                addQueryParameter("order_by", it)
+                addQueryParameter("sort", if (sort.state?.ascending == true) "asc" else "desc")
+            }
+        }.build()
 
         return fetchAnimePage(url)
     }
@@ -78,6 +120,36 @@ abstract class MALCatalogue : AniSource() {
 
     override suspend fun fetchVideoList(hoster: Hoster): List<Video> = emptyList()
 
+    override fun getFilterList(): AnimeFilterList = AnimeFilterList(
+        TypeFilter(),
+        TagGroup("Genres", GENRES),
+        TagGroup("Explicit genres", EXPLICIT_GENRES),
+        TagGroup("Themes", THEMES),
+        TagGroup("Demographics", DEMOGRAPHICS),
+        YearFilter(),
+        MinYearFilter(),
+        MaxYearFilter(),
+        SeasonFilter(),
+        SortFilter(),
+    )
+
+    override fun setupPreferenceScreen(screen: PreferenceScreen) {
+        screen.addSwitchPreference(
+            key = PREF_SHOW_ADULT,
+            title = "Show adult content",
+            summary = "Include Ecchi, Erotica and Hentai entries in catalogue results.",
+            default = false,
+        )
+        screen.addListPreference(
+            key = PREF_TITLE_LANGUAGE,
+            title = "Main title language",
+            summary = "%s",
+            entries = TITLE_LANGUAGE_ENTRIES,
+            entryValues = TITLE_LANGUAGE_VALUES,
+            default = TITLE_LANGUAGE_DEFAULT,
+        )
+    }
+
     private fun animeListUrl(page: Int): HttpUrl.Builder =
         HttpUrl.Builder()
             .scheme("https")
@@ -86,13 +158,16 @@ abstract class MALCatalogue : AniSource() {
             .addPathSegment("anime")
             .addQueryParameter("page", page.toString())
             .addQueryParameter("limit", PAGE_SIZE.toString())
+            .apply {
+                if (!preferences.getBoolean(PREF_SHOW_ADULT, false)) {
+                    addQueryParameter("sfw", "true")
+                }
+            }
 
     private suspend fun fetchAnimePage(url: HttpUrl): AnimesPage {
         val response = client.get(url.toString())
         val body = response.body?.string().orEmpty()
-        if (!response.isSuccessful || body.isBlank()) {
-            return AnimesPage(emptyList(), false)
-        }
+        if (!response.isSuccessful || body.isBlank()) return AnimesPage(emptyList(), false)
 
         val root = runCatching { JSONObject(body) }.getOrNull()
             ?: return AnimesPage(emptyList(), false)
@@ -106,21 +181,24 @@ abstract class MALCatalogue : AniSource() {
 
         val hasNextPage = root.optJSONObject("pagination")
             ?.optBoolean("has_next_page", false) ?: false
-
         return AnimesPage(animeList, hasNextPage)
     }
 
     private suspend fun fetchAnimeDetails(anime: SAnime): SAnime {
         val id = ANIME_ID.find(anime.url)?.groupValues?.get(1) ?: return anime
-        val url = "$API_BASE/anime/$id"
-        val response = client.get(url)
+        val url = "$API_BASE/anime/$id/full"
+        val request = HttpUrl.parse(url)?.newBuilder()?.apply {
+            if (!preferences.getBoolean(PREF_SHOW_ADULT, false)) {
+                addQueryParameter("sfw", "true")
+            }
+        }?.build()?.toString() ?: url
+
+        val response = client.get(request)
         val body = response.body?.string().orEmpty()
         if (!response.isSuccessful || body.isBlank()) return anime
 
-        val data = runCatching {
-            JSONObject(body).optJSONObject("data")
-        }.getOrNull() ?: return anime
-
+        val data = runCatching { JSONObject(body).optJSONObject("data") }.getOrNull()
+            ?: return anime
         return parseAnime(data) ?: anime
     }
 
@@ -130,48 +208,97 @@ abstract class MALCatalogue : AniSource() {
 
         val defaultTitle = data.optNullableString("title").orEmpty()
         val englishTitle = data.optNullableString("title_english")
-        val title = englishTitle?.takeIf { it.isNotBlank() } ?: defaultTitle
+        val japaneseTitle = data.optNullableString("title_japanese")
+        val title = when (preferences.getString(PREF_TITLE_LANGUAGE, TITLE_LANGUAGE_DEFAULT)) {
+            "english" -> englishTitle ?: defaultTitle
+            "japanese" -> japaneseTitle ?: defaultTitle
+            else -> defaultTitle
+        }
         if (title.isBlank()) return null
 
         val images = data.optJSONObject("images")
         val image = images?.optJSONObject("webp") ?: images?.optJSONObject("jpg")
         val cover = image?.optNullableString("large_image_url")
             ?: image?.optNullableString("image_url")
-            ?: image?.optNullableString("small_image_url")
-            .orEmpty()
+            ?: image?.optNullableString("small_image_url").orEmpty()
 
         val synopsis = data.optNullableString("synopsis").orEmpty()
         val type = data.optNullableString("type") ?: "Unknown"
         val episodes = if (data.isNull("episodes")) "Unknown" else data.optInt("episodes").toString()
         val aired = data.optJSONObject("aired")?.optNullableString("string") ?: "Unknown"
-        val status = data.optNullableString("status").orEmpty()
-        val genres = data.optJSONArray("genres").toGenreNames()
+        val status = data.optNullableString("status") ?: "Unknown"
+        val score = if (data.isNull("score")) "N/A" else data.optDouble("score").let {
+            if (it > 0.0) String.format(java.util.Locale.US, "%.2f/10", it) else "N/A"
+        }
+        val titles = buildList {
+            addIfPresent("Default", defaultTitle)
+            addIfPresent("English", englishTitle)
+            addIfPresent("Japanese / Original", japaneseTitle)
+            val synonyms = data.optJSONArray("title_synonyms")
+            if (synonyms != null) {
+                for (i in 0 until synonyms.length()) {
+                    synonyms.optString(i).takeIf { it.isNotBlank() && it != "null" }?.let(::add)
+                }
+            }
+            val titleEntries = data.optJSONArray("titles")
+            if (titleEntries != null) {
+                for (i in 0 until titleEntries.length()) {
+                    val item = titleEntries.optJSONObject(i) ?: continue
+                    val kind = item.optNullableString("type") ?: "Alternative"
+                    val value = item.optNullableString("title") ?: continue
+                    add("$kind: $value")
+                }
+            }
+        }.distinct()
+
+        val studios = data.optJSONArray("studios").toNameList()
+        val producers = data.optJSONArray("producers").toNameList()
+        val licensors = data.optJSONArray("licensors").toNameList()
+        val genres = data.optJSONArray("genres").toNameList()
+        val themes = data.optJSONArray("themes").toNameList()
+        val demographics = data.optJSONArray("demographics").toNameList()
+        val season = data.optNullableString("season")?.replaceFirstChar { it.uppercase() }
+        val year = if (data.isNull("year")) null else data.optInt("year").takeIf { it > 0 }?.toString()
 
         val details = mutableListOf<String>()
+        details += "Rating: $score"
         details += "Type: $type"
         details += "Episodes: $episodes"
         details += "Release date: $aired"
-        if (status.isNotBlank()) details += "Status: $status"
+        details += "Status: $status"
+        if (season != null || year != null) details += "Season: ${listOfNotNull(season, year).joinToString(" ")}"
+        if (studios.isNotEmpty()) details += "Studios: ${studios.joinToString(", ")}"
+        if (producers.isNotEmpty()) details += "Producers: ${producers.joinToString(", ")}"
+        if (licensors.isNotEmpty()) details += "Licensors: ${licensors.joinToString(", ")}"
+        if (genres.isNotEmpty()) details += "Genres: ${genres.joinToString(", ")}"
+        if (themes.isNotEmpty()) details += "Themes: ${themes.joinToString(", ")}"
+        if (demographics.isNotEmpty()) details += "Demographics: ${demographics.joinToString(", ")}"
+        if (titles.isNotEmpty()) details += "Alternative titles:\n${titles.joinToString("\n")}"
         if (synopsis.isNotBlank()) details += synopsis
 
+        val allGenres = (genres + themes + demographics).distinct().joinToString(", ")
         return SAnime.create().apply {
             url = "/anime/$id"
             this.title = title
             thumbnail_url = cover
             description = details.joinToString("\n\n")
-            genre = genres
+            genre = allGenres
             initialized = true
         }
     }
 
-    private fun JSONArray?.toGenreNames(): String {
-        if (this == null) return ""
+    private fun MutableList<String>.addIfPresent(label: String, value: String?) {
+        if (!value.isNullOrBlank()) add("$label: $value")
+    }
+
+    private fun JSONArray?.toNameList(): List<String> {
+        if (this == null) return emptyList()
         val names = mutableListOf<String>()
         for (index in 0 until length()) {
             val name = optJSONObject(index)?.optNullableString("name")
             if (!name.isNullOrBlank()) names += name
         }
-        return names.joinToString(", ")
+        return names
     }
 
     private fun JSONObject.optNullableString(key: String): String? {
@@ -182,6 +309,11 @@ abstract class MALCatalogue : AniSource() {
     private companion object {
         const val API_BASE = "https://api.tenrai.org/v1"
         const val PAGE_SIZE = 25
+        const val PREF_SHOW_ADULT = "show_adult_content"
+        const val PREF_TITLE_LANGUAGE = "main_title_language"
+        const val TITLE_LANGUAGE_DEFAULT = "romaji"
+        val TITLE_LANGUAGE_ENTRIES = arrayOf("Romaji", "English", "Japanese / Original")
+        val TITLE_LANGUAGE_VALUES = arrayOf("romaji", "english", "japanese")
         val ANIME_ID = Regex("/anime/(\\d+)")
     }
 }
