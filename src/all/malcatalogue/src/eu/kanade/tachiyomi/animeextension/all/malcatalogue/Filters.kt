@@ -122,5 +122,5 @@ internal fun AnimeFilterList.filterOrDefault(): AnimeFilterList =
     if (isEmpty()) AnimeFilterList(
         TypeFilter(), TagGroup("Genres", GENRES), TagGroup("Explicit genres", EXPLICIT_GENRES),
         TagGroup("Themes", THEMES), TagGroup("Demographics", DEMOGRAPHICS),
-        MatchFilter(), YearFilter(), MinYearFilter(), MaxYearFilter(), SeasonFilter(), SortFilter(),
+        MatchFilter(), StudioFilter(), YearFilter(), MinYearFilter(), MaxYearFilter(), SeasonFilter(), SortFilter(),
     ) else this
