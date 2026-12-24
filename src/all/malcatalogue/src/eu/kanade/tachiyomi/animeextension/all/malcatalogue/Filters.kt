@@ -61,7 +61,7 @@ internal class SortFilter : AnimeFilter.Select<String>(
     }
 }
 
-internal class StudioFilter : AnimeFilter.Text("Studios (enter studio name)")
+internal class StudioFilter : AnimeFilter.Text("Studios")
 
 internal class YearFilter : AnimeFilter.Text("Year (e.g. 2024)")
 internal class MinYearFilter : AnimeFilter.Text("From year")
