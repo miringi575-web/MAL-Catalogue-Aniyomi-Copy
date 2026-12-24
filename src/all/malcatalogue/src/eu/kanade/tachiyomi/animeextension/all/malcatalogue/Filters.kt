@@ -37,10 +37,10 @@ internal class SeasonFilter : AnimeFilter.Select<String>(
 
 internal class SortFilter : AnimeFilter.Sort(
     "Sort by",
-    arrayOf("Default", "Popularity", "Highest Rated", "Alphabetical", "Release Date"),
-    Selection(0, true),
+    arrayOf("Popularity", "Highest Rated", "Alphabetical", "Release Date"),
+    Selection(0, false),
 ) {
-    fun orderBy(): String? = arrayOf(null, "popularity", "score", "title", "start_date").getOrNull(state?.index ?: 0)
+    fun orderBy(): String? = arrayOf("popularity", "score", "title", "start_date").getOrNull(state?.index ?: 0)
 }
 
 internal class YearFilter : AnimeFilter.Text("Year (e.g. 2024)")
