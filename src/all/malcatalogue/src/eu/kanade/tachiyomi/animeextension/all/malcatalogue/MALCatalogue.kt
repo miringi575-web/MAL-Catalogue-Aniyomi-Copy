@@ -94,9 +94,9 @@ abstract class MALCatalogue : AniSource(), ConfigurableAnimeSource {
             selectedSeason?.let { addQueryParameter("season", it) }
 
             val sort = filterList.filterIsInstance<SortFilter>().firstOrNull()
-            sort?.orderBy()?.let {
-                addQueryParameter("order_by", it)
-                addQueryParameter("sort", if (sort.state?.ascending == true) "asc" else "desc")
+            sort?.let {
+                addQueryParameter("order_by", it.orderBy())
+                addQueryParameter("sort", it.direction())
             }
         }.build()
 
