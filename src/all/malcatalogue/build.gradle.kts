@@ -5,7 +5,7 @@ plugins {
 }
 
 yuzono {
-    name = "MyAnimeList Catalogue"
+    name = "MyAnimeList"
     versionCode = 1
     contentWarning = ContentWarning.SAFE
     // Uses the AniSource API (extensions-lib 16). Aniyomi 0.18.2.1
@@ -13,7 +13,7 @@ yuzono {
     libVersion = "16"
 
     source {
-        name = "MyAnimeList Catalogue"
+        name = "MyAnimeList"
         lang = "all"
         baseUrl = "https://myanimelist.net"
     }
