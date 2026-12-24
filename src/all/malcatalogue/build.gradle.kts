@@ -6,7 +6,7 @@ plugins {
 
 yuzono {
     name = "MyAnimeList"
-    versionCode = 4
+    versionCode = 5
     contentWarning = ContentWarning.SAFE
     // Uses the AniSource API (extensions-lib 16). Aniyomi 0.18.2.1
     // supports extensions-lib v17 and should accept v16 extensions.
