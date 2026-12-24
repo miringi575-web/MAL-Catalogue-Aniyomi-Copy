@@ -21,7 +21,7 @@ import org.jsoup.nodes.Element
  */
 @Source
 abstract class MALCatalogue : AniSource() {
-
+    override val supportsLatest: Boolean = false
     override suspend fun getPopularAnime(page: Int): AnimesPage {
         if (page < 1) return AnimesPage(emptyList(), false)
         val offset = (page - 1) * PAGE_SIZE
