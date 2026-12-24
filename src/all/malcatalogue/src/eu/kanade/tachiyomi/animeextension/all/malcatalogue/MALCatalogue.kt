@@ -211,7 +211,7 @@ abstract class MALCatalogue : AniSource(), ConfigurableAnimeSource {
         } else {
             emptyList()
         }
-        return parseAnime(data, originalCreators) ?: anime
+        return parseAnime(data, originalCreators, initialized = true) ?: anime
     }
 
     private suspend fun fetchStudioId(name: String): Int? {
@@ -259,7 +259,11 @@ abstract class MALCatalogue : AniSource(), ConfigurableAnimeSource {
         return names.distinct()
     }
 
-    private fun parseAnime(data: JSONObject, originalCreators: List<String> = emptyList()): SAnime? {
+    private fun parseAnime(
+        data: JSONObject,
+        originalCreators: List<String> = emptyList(),
+        initialized: Boolean = false,
+    ): SAnime? {
         val id = data.optInt("mal_id", 0)
         if (id <= 0) return null
 
@@ -338,10 +342,12 @@ abstract class MALCatalogue : AniSource(), ConfigurableAnimeSource {
         return SAnime.create().apply {
             url = "/anime/$id"
             this.title = title
+            author = originalCreators.takeIf { it.isNotEmpty() }?.joinToString(", ")
+                ?: if (initialized) "No original creator credited" else null
             thumbnail_url = cover
             description = details.joinToString("\n\n")
             genre = allGenres
-            initialized = true
+            this.initialized = initialized
         }
     }
 
