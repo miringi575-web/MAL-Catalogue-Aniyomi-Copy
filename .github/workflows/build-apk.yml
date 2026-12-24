@@ -34,9 +34,11 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Build APK
+      - name: Format and build APK
         working-directory: buildroot
-        run: ./gradlew :src:all:malcatalogue:assembleDebug --no-daemon
+        run: |
+          ./gradlew :src:all:malcatalogue:spotlessApply --no-daemon
+          ./gradlew :src:all:malcatalogue:assembleDebug --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
