@@ -61,7 +61,16 @@ internal class SortFilter : AnimeFilter.Select<String>(
     }
 }
 
-internal class StudioFilter : AnimeFilter.Text("Studios")
+internal data class StudioEntry(val id: Int, val name: String)
+
+internal class StudioFilter(studios: List<StudioEntry> = emptyList()) : AnimeFilter.Select<String>(
+    "Studios",
+    (listOf("Any studio") + studios.map { it.name }).toTypedArray(),
+    0,
+) {
+    fun selectedStudioId(studios: List<StudioEntry>): Int? =
+        if (state <= 0) null else studios.getOrNull(state - 1)?.id
+}
 
 internal class YearFilter : AnimeFilter.Text("Year (e.g. 2024)")
 internal class MinYearFilter : AnimeFilter.Text("From year")
