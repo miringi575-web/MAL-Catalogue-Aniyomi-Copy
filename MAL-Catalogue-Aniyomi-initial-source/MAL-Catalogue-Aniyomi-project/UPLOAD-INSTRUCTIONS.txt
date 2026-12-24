@@ -1,0 +1,13 @@
+UPLOAD THESE FILES TO THE ROOT OF YOUR EMPTY GITHUB REPOSITORY
+
+1. Open your repository's Code page.
+2. Click Add file > Upload files.
+3. Extract this ZIP on your computer first.
+4. Open the extracted folder and select its contents (README.md, src folder, .github folder, etc.).
+5. Drag those contents into GitHub's upload area. Do not upload the outer folder as a nested folder.
+6. Scroll down and click Commit changes.
+7. Open the Actions tab and select "Build MAL Catalogue APK".
+8. Click Run workflow, then Run workflow again in the small menu.
+9. Wait for the run to finish. If it succeeds, open the run and download the artifact named "myanimelist-catalogue-apk".
+
+If the workflow fails, send a screenshot of the red error and I will fix the project. Do not change Gradle files or settings yourself.
