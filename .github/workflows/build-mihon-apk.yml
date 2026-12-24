@@ -1,0 +1,50 @@
+name: Build MyAnimeList Catalogue for Mihon
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'src/all/malcataloguemanga/**'
+      - '.github/workflows/build-mihon-apk.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out this project
+        uses: actions/checkout@v4
+        with:
+          path: project
+
+      - name: Check out Mihon extension build system
+        uses: actions/checkout@v4
+        with:
+          repository: keiyoushi/extensions-source
+          ref: main
+          path: buildroot
+
+      - name: Add MyAnimeList manga module
+        run: |
+          mkdir -p buildroot/src/all/malcataloguemanga
+          cp -R project/src/all/malcataloguemanga/. buildroot/src/all/malcataloguemanga/
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Format Kotlin code
+        working-directory: buildroot
+        run: ./gradlew :src:all:malcataloguemanga:spotlessApply --no-daemon
+
+      - name: Build APK
+        working-directory: buildroot
+        run: ./gradlew :src:all:malcataloguemanga:assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: myanimelist-manga-catalogue-apk
+          path: buildroot/src/all/malcataloguemanga/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
