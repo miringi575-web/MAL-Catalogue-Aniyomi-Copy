@@ -62,9 +62,8 @@ abstract class MALCatalogue : AniSource(), ConfigurableAnimeSource {
         if (page < 1) return AnimesPage(emptyList(), false)
 
         val filterList = filters.filterOrDefault()
-        val cachedStudios = loadStudios()
         val studioFilter = filterList.filterIsInstance<StudioFilter>().firstOrNull()
-        val studioId = studioFilter?.selectedStudioId(cachedStudios)
+        val studioId = studioFilter?.selectedStudioId()
         val url = animeListUrl(page).apply {
             if (query.isNotBlank()) addQueryParameter("q", query.trim())
 
