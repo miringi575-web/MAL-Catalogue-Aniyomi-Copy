@@ -1,0 +1,6 @@
+This archive is laid out for the ROOT of the GitHub repository.
+
+IMPORTANT: extract this ZIP, then upload its CONTENTS (not the enclosing folder) to the repository root.
+The top-level items are README.md, src/, and .github/.
+
+The GitHub Actions workflow is an initial build attempt. A successful build and an actual install test are still required before this can be called a working extension.
