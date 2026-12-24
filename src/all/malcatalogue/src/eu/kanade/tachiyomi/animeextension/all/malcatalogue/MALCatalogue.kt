@@ -75,9 +75,10 @@ abstract class MALCatalogue : AniSource(), ConfigurableAnimeSource {
             if (includedIds.isNotEmpty()) addQueryParameter("genres", includedIds.joinToString(","))
             if (excludedIds.isNotEmpty()) addQueryParameter("genres_exclude", excludedIds.joinToString(","))
 
+            val selectedSeason = filterList.filterIsInstance<SeasonFilter>().firstOrNull()?.value()
             filterList.filterIsInstance<YearFilter>().firstOrNull()?.state
                 ?.trim()?.takeIf { it.matches(Regex("\\d{4}")) }?.let {
-                    addQueryParameter("year", it)
+                    addQueryParameter(if (selectedSeason == null) "year" else "season_year", it)
                 } ?: run {
                     filterList.filterIsInstance<MinYearFilter>().firstOrNull()?.state
                         ?.trim()?.takeIf { it.matches(Regex("\\d{4}")) }?.let {
@@ -89,9 +90,7 @@ abstract class MALCatalogue : AniSource(), ConfigurableAnimeSource {
                         }
                 }
 
-            filterList.filterIsInstance<SeasonFilter>().firstOrNull()?.value()?.let {
-                addQueryParameter("season", it)
-            }
+            selectedSeason?.let { addQueryParameter("season", it) }
 
             val sort = filterList.filterIsInstance<SortFilter>().firstOrNull()
             sort?.orderBy()?.let {
