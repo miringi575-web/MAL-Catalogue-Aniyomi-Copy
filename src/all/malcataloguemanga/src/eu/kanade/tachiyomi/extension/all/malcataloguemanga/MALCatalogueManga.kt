@@ -738,7 +738,7 @@ abstract class MALCatalogueManga : KeiSource(), ConfigurableSource {
         const val MAX_MAGAZINE_PAGES = 100
         const val API_REQUEST_DELAY = 260L
         const val PREF_TITLE_LANGUAGE = "mal_manga_title_language"
-        const val PREF_CONTENT_RATING = "mal_manga_content_rating"
+        const val PREF_CONTENT_RATING = "mal_manga_content_rating_multi"
         const val PREF_COVER_VOLUME = "mal_manga_cover_volume"
         const val PREF_COVER_QUALITY = "mal_manga_cover_quality"
         const val HENTAI_ID = 12
