@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.extension.all.malcataloguemanga
 
 import androidx.preference.ListPreference
+import androidx.preference.MultiSelectListPreference
 import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.FilterList
@@ -41,11 +42,14 @@ abstract class MALCatalogueManga : KeiSource(), ConfigurableSource {
             arrayOf("Japanese / Original", "English", "MAL default"),
             arrayOf("japanese", "english", "default"), "japanese",
         )
-        addListPreference(
-            screen, PREF_CONTENT_RATING, "Default content rating",
-            arrayOf("Safe", "Erotica", "Hentai"),
-            arrayOf("safe", "erotica", "hentai"), "safe",
-        )
+        MultiSelectListPreference(screen.context).apply {
+            key = PREF_CONTENT_RATING
+            title = "Content Rating"
+            summary = "%s"
+            entries = arrayOf("Safe", "Erotica", "Hentai")
+            entryValues = arrayOf("safe", "erotica", "hentai")
+            setDefaultValue(setOf("safe"))
+        }.also(screen::addPreference)
         addListPreference(
             screen, PREF_COVER_VOLUME, "Cover volume",
             arrayOf("First Volume", "Latest Volume"),
@@ -225,10 +229,7 @@ abstract class MALCatalogueManga : KeiSource(), ConfigurableSource {
         when (val explicit = filters.filterIsInstance<ExplicitFilter>().firstOrNull()?.value()) {
             "safe" -> excluded.addAll(EXPLICIT_GENRE_IDS)
             "9", "49", "12" -> included.add(explicit.toInt())
-            else -> when (preferences.getString(PREF_CONTENT_RATING, "safe")) {
-                "safe" -> excluded.addAll(EXPLICIT_GENRE_IDS)
-                "erotica" -> excluded.add(HENTAI_ID)
-            }
+            else -> excluded.addAll(defaultContentRatingExclusions())
         }
         included.distinct().takeIf { it.isNotEmpty() }?.let {
             addQueryParameter("genres", it.joinToString(","))
@@ -259,10 +260,18 @@ abstract class MALCatalogueManga : KeiSource(), ConfigurableSource {
         return this
     }
 
+    private fun defaultContentRatingExclusions(): List<Int> {
+        val selected = preferences.getStringSet(PREF_CONTENT_RATING, setOf("safe")) ?: setOf("safe")
+        val excluded = mutableListOf<Int>()
+        if ("erotica" !in selected) excluded.addAll(listOf(9, 49))
+        if ("hentai" !in selected) excluded.add(HENTAI_ID)
+        if ("safe" in selected && selected.size == 1) return EXPLICIT_GENRE_IDS
+        return excluded.distinct()
+    }
+
     private fun HttpUrl.Builder.applyDefaultContentRating(): HttpUrl.Builder {
-        when (preferences.getString(PREF_CONTENT_RATING, "safe")) {
-            "safe" -> addQueryParameter("genres_exclude", EXPLICIT_GENRE_IDS.joinToString(","))
-            "erotica" -> addQueryParameter("genres_exclude", HENTAI_ID.toString())
+        defaultContentRatingExclusions().takeIf { it.isNotEmpty() }?.let {
+            addQueryParameter("genres_exclude", it.joinToString(","))
         }
         return this
     }
@@ -347,9 +356,9 @@ abstract class MALCatalogueManga : KeiSource(), ConfigurableSource {
             ?: data.optNullableString("title")
             ?: manga.title
         val missingSynopsis = data.optNullableString("synopsis").isNullOrBlank()
-        val needsVolumeCover = preferences.getString(PREF_COVER_VOLUME, "first") in setOf("first", "latest")
-        val mdMatch = if (missingSynopsis || needsVolumeCover) findMangaDexMatch(data, preferredTitle) else null
-        val volumeCover = if (needsVolumeCover && mdMatch != null) findMangaDexVolumeCover(data, mdMatch) else null
+        val useLatestVolumeCover = preferences.getString(PREF_COVER_VOLUME, "first") == "latest"
+        val mdMatch = if (missingSynopsis || useLatestVolumeCover) findMangaDexMatch(data, preferredTitle) else null
+        val volumeCover = if (useLatestVolumeCover && mdMatch != null) findMangaDexVolumeCover(mdMatch) else null
 
         return parseManga(
             data = data,
@@ -611,13 +620,9 @@ abstract class MALCatalogueManga : KeiSource(), ConfigurableSource {
         return null
     }
 
-    private suspend fun findMangaDexVolumeCover(mal: JSONObject, match: MangaDexMatch): String? {
-        val malId = mal.optInt("mal_id", 0)
-        val mode = preferences.getString(PREF_COVER_VOLUME, "first")
+    private suspend fun findMangaDexVolumeCover(match: MangaDexMatch): String? {
         val quality = preferences.getString(PREF_COVER_QUALITY, "medium")
-        val malVolumes = if (mal.isNull("volumes")) null else mal.optInt("volumes").takeIf { it > 0 }
-        val target = if (mode == "first") "1" else malVolumes?.toString() ?: "latest"
-        val cacheKey = "md_cover_" + malId + "_" + target + "_" + quality
+        val cacheKey = "md_cover_latest_" + match.id + "_" + quality
         preferences.getString(cacheKey, null)?.let { return it }
 
         val url = HttpUrl.Builder()
@@ -640,13 +645,9 @@ abstract class MALCatalogueManga : KeiSource(), ConfigurableSource {
         }
         if (covers.isEmpty()) return null
 
-        val volume = when {
-            mode == "first" -> covers.firstOrNull { sameVolume(it.volume, "1") }?.volume
-            malVolumes != null -> covers.firstOrNull { sameVolume(it.volume, malVolumes.toString()) }?.volume
-            else -> covers.mapNotNull { cover ->
-                cover.volume.toBigDecimalOrNull()?.let { cover.volume to it }
-            }.maxByOrNull { it.second }?.first
-        } ?: return null
+        val volume = covers.mapNotNull { cover ->
+            cover.volume.toBigDecimalOrNull()?.let { cover.volume to it }
+        }.maxByOrNull { it.second }?.first ?: return null
 
         val selected = covers.filter { sameVolume(it.volume, volume) }
             .sortedBy { localePriority(it.locale) }.firstOrNull() ?: return null
