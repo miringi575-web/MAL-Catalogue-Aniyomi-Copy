@@ -70,6 +70,17 @@ internal class MagazineFilter(
     fun selectedId(): Int? = if (state == 0) null else magazines.getOrNull(state - 1)?.id
 }
 
+internal class LetterFilter : Filter.Select<String>(
+    "Title Starts With",
+    (listOf("All", "#") + ('A'..'Z').map(Char::toString)).toTypedArray(),
+) {
+    fun value(): String? = when (state) {
+        0 -> null
+        1 -> "#"
+        else -> ('A'..'Z').getOrNull(state - 2)?.toString()
+    }
+}
+
 internal class AuthorFilter : Filter.Text("Author / Artist (exact MAL name)")
 internal class YearFilter : Filter.Text("Year")
 internal class MinYearFilter : Filter.Text("From year")
