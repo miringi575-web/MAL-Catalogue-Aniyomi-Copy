@@ -97,7 +97,7 @@ internal class SortFilter : Filter.Select<String>(
         "Year ascending",
         "Year descending",
     ),
-    2,
+    0,
 ) {
     fun orderBy(): String = when (state) {
         0, 1 -> "title"
