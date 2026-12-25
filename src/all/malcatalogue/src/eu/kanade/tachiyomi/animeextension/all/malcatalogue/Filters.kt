@@ -35,30 +35,23 @@ internal class SeasonFilter : AnimeFilter.Select<String>(
     fun value(): String? = arrayOf(null, "winter", "spring", "summer", "fall").getOrNull(state)
 }
 
-internal class SortFilter : AnimeFilter.Select<String>(
+internal class SortFilter : AnimeFilter.Sort(
     "Sort by",
-    arrayOf(
-        "Popularity",
-        "Highest Rated",
-        "Lowest Rated",
-        "A-Z",
-        "Z-A",
-        "Release Date: Newest",
-        "Release Date: Oldest",
-    ),
-    0,
+    arrayOf("Popularity", "Latest", "Rating", "Alphabetically", "Release date"),
+    AnimeFilter.Sort.Selection(0, false),
 ) {
-    fun orderBy(): String = when (state) {
+    private val selection: AnimeFilter.Sort.Selection
+        get() = state ?: AnimeFilter.Sort.Selection(0, false)
+
+    fun orderBy(): String = when (selection.index) {
         0 -> "popularity"
-        1, 2 -> "score"
-        3, 4 -> "title"
+        1 -> "added"
+        2 -> "score"
+        3 -> "title"
         else -> "start_date"
     }
 
-    fun direction(): String = when (state) {
-        0, 2, 4, 6 -> "asc"
-        else -> "desc"
-    }
+    fun direction(): String = if (selection.ascending) "asc" else "desc"
 }
 
 internal data class StudioEntry(val id: Int, val name: String)
