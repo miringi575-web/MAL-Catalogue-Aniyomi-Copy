@@ -631,7 +631,7 @@ abstract class MALCatalogueManga : KeiSource(), ConfigurableSource {
             .addPathSegment("cover")
             .addQueryParameter("manga[]", match.id)
             .addQueryParameter("limit", "100")
-            .addQueryParameter("order[volume]", if (mode == "first") "asc" else "desc")
+            .addQueryParameter("order[volume]", "desc")
             .build()
         val data = fetchJson(url)?.optJSONArray("data") ?: return null
         val covers = buildList {
