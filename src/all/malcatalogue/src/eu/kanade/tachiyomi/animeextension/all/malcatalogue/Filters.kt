@@ -49,10 +49,10 @@ internal class LetterFilter : AnimeFilter.Select<String>(
 internal class SortFilter : AnimeFilter.Sort(
     "Sort by",
     arrayOf("Popularity", "Latest", "Rating", "Alphabetically", "Release date"),
-    AnimeFilter.Sort.Selection(0, false),
+    AnimeFilter.Sort.Selection(3, true),
 ) {
     private val selection: AnimeFilter.Sort.Selection
-        get() = state ?: AnimeFilter.Sort.Selection(0, false)
+        get() = state ?: AnimeFilter.Sort.Selection(3, true)
 
     fun orderBy(): String = when (selection.index) {
         0 -> "popularity"
