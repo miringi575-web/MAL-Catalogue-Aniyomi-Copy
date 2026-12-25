@@ -35,6 +35,17 @@ internal class SeasonFilter : AnimeFilter.Select<String>(
     fun value(): String? = arrayOf(null, "winter", "spring", "summer", "fall").getOrNull(state)
 }
 
+internal class LetterFilter : AnimeFilter.Select<String>(
+    "Title Starts With",
+    (listOf("All", "#") + ('A'..'Z').map(Char::toString)).toTypedArray(),
+) {
+    fun value(): String? = when (state) {
+        0 -> null
+        1 -> "#"
+        else -> ('A'..'Z').getOrNull(state - 2)?.toString()
+    }
+}
+
 internal class SortFilter : AnimeFilter.Sort(
     "Sort by",
     arrayOf("Popularity", "Latest", "Rating", "Alphabetically", "Release date"),
@@ -124,5 +135,5 @@ internal fun AnimeFilterList.filterOrDefault(): AnimeFilterList =
     if (isEmpty()) AnimeFilterList(
         TypeFilter(), TagGroup("Genres", GENRES), TagGroup("Explicit genres", EXPLICIT_GENRES),
         TagGroup("Themes", THEMES), TagGroup("Demographics", DEMOGRAPHICS),
-        MatchFilter(), StudioFilter(), YearFilter(), MinYearFilter(), MaxYearFilter(), SeasonFilter(), SortFilter(),
+        MatchFilter(), LetterFilter(), StudioFilter(), YearFilter(), MinYearFilter(), MaxYearFilter(), SeasonFilter(), SortFilter(),
     ) else this
