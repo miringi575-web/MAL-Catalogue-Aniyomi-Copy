@@ -5,6 +5,7 @@ import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.FilterList
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
 import keiyoushi.source.model.MangasPage
@@ -700,7 +701,7 @@ abstract class MALCatalogueManga : KeiSource(), ConfigurableSource {
     }
 
     private suspend fun fetchJson(url: HttpUrl): JSONObject? {
-        val response = client.get(url.toString())
+        val response = client.get(url.toString(), Fetch.XHR)
         val body = response.body?.string().orEmpty()
         if (!response.isSuccessful || body.isBlank()) return null
         return runCatching { JSONObject(body) }.getOrNull()
