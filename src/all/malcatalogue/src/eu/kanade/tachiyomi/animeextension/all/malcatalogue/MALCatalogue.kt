@@ -64,8 +64,10 @@ abstract class MALCatalogue : AniSource(), ConfigurableAnimeSource {
         val filterList = filters.filterOrDefault()
         val studioFilter = filterList.filterIsInstance<StudioFilter>().firstOrNull()
         val studioId = studioFilter?.selectedStudioId()
+        val selectedLetter = filterList.filterIsInstance<LetterFilter>().firstOrNull()?.value()
         val url = animeListUrl(page).apply {
             if (query.isNotBlank()) addQueryParameter("q", query.trim())
+            else selectedLetter?.let { addQueryParameter("letter", it) }
 
             val types = filterList.filterIsInstance<TypeFilter>().firstOrNull()
             types?.included()?.takeIf { it.isNotEmpty() }?.let {
@@ -137,6 +139,7 @@ abstract class MALCatalogue : AniSource(), ConfigurableAnimeSource {
         MinYearFilter(),
         MaxYearFilter(),
         SeasonFilter(),
+        LetterFilter(),
         SortFilter(),
         StudioFilter(loadStudios()),
     )
