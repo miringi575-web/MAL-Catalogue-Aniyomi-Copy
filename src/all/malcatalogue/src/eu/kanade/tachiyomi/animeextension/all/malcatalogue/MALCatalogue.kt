@@ -50,6 +50,9 @@ abstract class MALCatalogue : AniSource(), ConfigurableAnimeSource {
         val url = animeListUrl(page)
             .addQueryParameter("order_by", "added")
             .addQueryParameter("sort", "desc")
+            // Tenrai caches public list responses for hours. exclude_ids disables
+            // response caching; MAL IDs start above zero, so this excludes nothing.
+            .addQueryParameter("exclude_ids", "0")
             .build()
         return fetchAnimePage(url)
     }
