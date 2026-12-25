@@ -42,7 +42,7 @@ internal class LetterFilter : AnimeFilter.Select<String>(
     fun value(): String? = when (state) {
         0 -> null
         1 -> "#"
-        else -> ('A'..'Z').getOrNull(state - 2)?.toString()
+        else -> ('A'..'Z').toList().getOrNull(state - 2)?.toString()
     }
 }
 
