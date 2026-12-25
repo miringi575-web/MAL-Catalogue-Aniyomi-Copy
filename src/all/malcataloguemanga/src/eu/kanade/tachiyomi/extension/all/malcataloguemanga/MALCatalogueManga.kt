@@ -702,7 +702,7 @@ abstract class MALCatalogueManga : KeiSource(), ConfigurableSource {
         val title = item.optNullableString("title")?.trimStart().orEmpty()
         val first = title.firstOrNull() ?: return false
         return if (letter == "#") {
-            !first.uppercaseChar().isLetter() || (first !in 'A'..'Z' && first !in 'a'..'z')
+            first !in 'A'..'Z' && first !in 'a'..'z'
         } else {
             title.startsWith(letter, ignoreCase = true)
         }
