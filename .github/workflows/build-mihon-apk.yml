@@ -40,6 +40,10 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Format Kotlin code
+        working-directory: buildroot
+        run: ./gradlew :src:all:malcataloguemanga:spotlessApply --no-daemon
+
       - name: Build APK
         working-directory: buildroot
         run: ./gradlew :src:all:malcataloguemanga:assembleDebug --no-daemon
