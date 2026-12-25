@@ -107,16 +107,18 @@ abstract class MALCatalogueManga : KeiSource(), ConfigurableSource {
         val authorIds = if (authorName.isNotBlank()) findExactAuthorIds(authorName) else emptyList()
         if (authorName.isNotBlank() && authorIds.isEmpty()) return MangasPage(emptyList(), false)
 
+        val selectedLetter = filters.filterIsInstance<LetterFilter>().firstOrNull()?.value()
         val adapted = filters.filterIsInstance<AdaptedFilter>().firstOrNull()?.value()
         if (adapted == "airing" || adapted == "upcoming") {
-            if (query.isBlank() && authorIds.isEmpty()) {
+            if (query.isBlank() && authorIds.isEmpty() && selectedLetter == null) {
                 return fetchMangaPage(adaptedMangaUrl(page, adapted, filters))
             }
-            return fetchAdaptedSearchPage(page, adapted, query, authorIds, filters)
+            return fetchAdaptedSearchPage(page, adapted, query, authorIds, filters, selectedLetter)
         }
 
         val url = mangaListUrl(page).apply {
             if (query.isNotBlank()) addQueryParameter("q", query.trim())
+            else selectedLetter?.let { addQueryParameter("letter", it) }
             if (adapted == "all") addQueryParameter("adapted", "true")
             applyCommonFilters(filters, authorIds)
         }.build()
@@ -179,6 +181,7 @@ abstract class MALCatalogueManga : KeiSource(), ConfigurableSource {
 
         return FilterList(
             TypeFilter(),
+            LetterFilter(),
             AdaptedFilter(),
             TagGroup("Genres", GENRES),
             ExplicitFilter(),
@@ -282,6 +285,7 @@ abstract class MALCatalogueManga : KeiSource(), ConfigurableSource {
         query: String,
         authorIds: List<Int>,
         filters: FilterList,
+        selectedLetter: String? = null,
     ): MangasPage {
         val wanted = page * PAGE_SIZE + 1
         val matches = mutableListOf<JSONObject>()
@@ -301,6 +305,7 @@ abstract class MALCatalogueManga : KeiSource(), ConfigurableSource {
                 val item = data.optJSONObject(index) ?: continue
                 if (query.isNotBlank() && !matchesTitleQuery(item, query)) continue
                 if (authorIds.isNotEmpty() && !matchesAuthorIds(item, authorIds)) continue
+                if (selectedLetter != null && !matchesTitleLetter(item, selectedLetter)) continue
                 matches += item
                 if (matches.size >= wanted) break
             }
@@ -691,6 +696,16 @@ abstract class MALCatalogueManga : KeiSource(), ConfigurableSource {
         val synonyms = item.optJSONArray("title_synonyms")
         if (synonyms != null) for (index in 0 until synonyms.length()) values += synonyms.optString(index)
         return values.any { it.lowercase(Locale.ROOT).contains(needle) }
+    }
+
+    private fun matchesTitleLetter(item: JSONObject, letter: String): Boolean {
+        val title = item.optNullableString("title")?.trimStart().orEmpty()
+        val first = title.firstOrNull() ?: return false
+        return if (letter == "#") {
+            !first.uppercaseChar().isLetter() || first !in 'A'..'Z' && first !in 'a'..'z'
+        } else {
+            title.startsWith(letter, ignoreCase = true)
+        }
     }
 
     private fun matchesAuthorIds(item: JSONObject, authorIds: List<Int>): Boolean {
